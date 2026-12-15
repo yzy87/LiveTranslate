@@ -1,0 +1,21 @@
+{
+  "name": "cpu-qwen2.5-1.5b",
+  "date": "2026-12-15",
+  "machine": "CPU：Intel(R) Core(TM) Ultra 7 265K；GPU：NVIDIA GeForce RTX 5060 Ti",
+  "device": "cpu",
+  "asr": "small",
+  "mt": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "n": 100,
+  "wer": 0.060382276281494354,
+  "chrf_e2e": 25.59959583317471,
+  "chrf_mt_only": 27.861407942910393,
+  "asr_sec_mean": 1.107661669999361,
+  "mt_sec_mean": 0.4733012699987739,
+  "mt_failures": 0,
+  "latency_n": 30,
+  "latency_lines": 48,
+  "latency_skipped": 0,
+  "latency_median": 1.5234999999811407,
+  "latency_p90": 1.7809999999590218,
+  "latency_max": 2.5469999999622814
+}

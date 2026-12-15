@@ -1,0 +1,21 @@
+{
+  "name": "gpu-gemma3-4b",
+  "date": "2026-12-15",
+  "machine": "CPU：Intel(R) Core(TM) Ultra 7 265K；GPU：NVIDIA GeForce RTX 5060 Ti",
+  "device": "cuda",
+  "asr": "whisper-large-v3-turbo",
+  "mt": "gemma-3-4b-it-Q4_K_M.gguf",
+  "n": 100,
+  "wer": 0.051259774109470024,
+  "chrf_e2e": 25.320415993974848,
+  "chrf_mt_only": 25.39415289326759,
+  "asr_sec_mean": 0.21523377500008792,
+  "mt_sec_mean": 0.2904323580022901,
+  "mt_failures": 0,
+  "latency_n": 30,
+  "latency_lines": 48,
+  "latency_skipped": 0,
+  "latency_median": 0.9530000000086147,
+  "latency_p90": 1.1764999999664725,
+  "latency_max": 1.3910000000032596
+}

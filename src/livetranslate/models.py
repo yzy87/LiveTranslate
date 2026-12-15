@@ -47,7 +47,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         files=("config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"),
         license="MIT",
     ),
-    # TODO(Task 10)：依評測結果確定 mt-gpu / mt-cpu
+    # 依 eval/results/README.md 的評測選定（2026-12-15）
     "mt-gpu": ModelSpec(
         id="mt-gpu", kind="gguf", repo="unsloth/Qwen3-4B-Instruct-2507-GGUF",
         filename="Qwen3-4B-Instruct-2507-Q4_K_M.gguf", size=2497281120,

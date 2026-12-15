@@ -8,3 +8,4 @@ build/
 eval/data/
 spikes/out/
 .pytest_cache/
+submission/

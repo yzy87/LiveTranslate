@@ -1,0 +1,6 @@
+辨識模型：whisper-large-v3-turbo（cuda），載入中…
+翻譯模型：Qwen3-4B-Instruct-2507-Q4_K_M.gguf，啟動中…
+開始（Ctrl+C 結束）
+[延遲 0.5s] 20th century research has shown that there are two pools of genetic variation, hidden and expressed.
+            20世紀的研究顯示，基因多樣性可分為兩種：隱藏的與表現的。
+最近 1 句延遲：中位數 0.52s，最大 0.52s；略過 0 句

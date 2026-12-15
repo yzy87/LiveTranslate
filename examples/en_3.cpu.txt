@@ -1,0 +1,6 @@
+辨識模型：whisper-small（cpu），載入中…
+翻譯模型：qwen2.5-1.5b-instruct-q4_k_m.gguf，啟動中…
+開始（Ctrl+C 結束）
+[延遲 1.8s] Remember that even though music on the main stages may have finished, there may be sections of the festival that will keep playing music until late into the night.
+            記得即使主舞臺上的音樂已經結束了，節目中仍有許多場次的音樂可能會持續到深夜。
+最近 1 句延遲：中位數 1.80s，最大 1.80s；略過 0 句

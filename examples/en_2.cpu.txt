@@ -1,0 +1,6 @@
+辨識模型：whisper-small（cpu），載入中…
+翻譯模型：qwen2.5-1.5b-instruct-q4_k_m.gguf，啟動中…
+開始（Ctrl+C 結束）
+[延遲 1.7s] 20th century research has shown that there are two pools of genetic variation hidden and expressed.
+            20世紀的研究顯示，兩種基因多樣性池藏於並表達於其中。
+最近 1 句延遲：中位數 1.66s，最大 1.66s；略過 0 句

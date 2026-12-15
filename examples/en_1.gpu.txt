@@ -1,0 +1,6 @@
+辨識模型：whisper-large-v3-turbo（cuda），載入中…
+翻譯模型：Qwen3-4B-Instruct-2507-Q4_K_M.gguf，啟動中…
+開始（Ctrl+C 結束）
+[延遲 0.5s] Unfortunately, studying traffic flow is difficult because driver behavior cannot be predicted with 100% certainty.
+            不幸的是，研究車流狀況相當困難，因為駕駛人的行為無法以100%的確率預測。
+最近 1 句延遲：中位數 0.55s，最大 0.55s；略過 0 句

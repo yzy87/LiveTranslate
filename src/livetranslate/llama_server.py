@@ -100,8 +100,8 @@ class LlamaServer:
         ctx_size: int = 2048,
         log_path: Path | None = None,
     ) -> None:
-        self.exe = Path(exe)
-        self.model = Path(model)
+        self.exe = Path(exe).resolve()
+        self.model = Path(model).resolve()
         self.port = port
         self.n_gpu_layers = n_gpu_layers
         self.ctx_size = ctx_size

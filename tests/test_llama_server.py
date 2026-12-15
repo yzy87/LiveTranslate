@@ -43,3 +43,12 @@ def test_llama_server_starts_and_stops():
     finally:
         srv.stop()
     assert srv.process.poll() is not None
+
+
+def test_relative_model_path_made_absolute(tmp_path, monkeypatch):
+    """llama-server 在自己的資料夾執行，傳相對路徑會找不到模型。"""
+    monkeypatch.chdir(tmp_path)
+    cmd = LlamaServer(Path("x/llama-server.exe"), Path("models/m.gguf")).command()
+    model_arg = Path(cmd[cmd.index("-m") + 1])
+    assert model_arg.is_absolute() and model_arg == tmp_path / "models" / "m.gguf"
+    assert Path(cmd[0]).is_absolute()

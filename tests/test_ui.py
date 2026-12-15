@@ -1,0 +1,251 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from livetranslate.config import AppConfig  # noqa: E402
+from livetranslate.types import PipelineStatus, SubtitleLine  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def line(i, tr="譯"):
+    return SubtitleLine(f"sentence {i}", None if tr is None else f"{tr}{i}", "en", i, i + 1, 0.5)
+
+
+def flush(qapp):
+    for _ in range(5):
+        qapp.processEvents()
+
+
+# ---- 字幕視窗 ----
+
+def test_overlay_shows_latest_two_lines(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    for i in (1, 2, 3):
+        ov.show_line(line(i))
+    text = ov.plain_text()
+    assert "sentence 1" not in text and "譯1" not in text
+    assert "sentence 2" in text and "譯2" in text and "sentence 3" in text and "譯3" in text
+
+
+def test_overlay_failed_translation_text(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(line(1, tr=None))
+    assert "（翻譯失敗）" in ov.plain_text()
+
+
+def test_overlay_escapes_html(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(SubtitleLine("a <b>bold</b> & c", "<i>x</i>", "en", 0, 1, 0.1))
+    assert "a <b>bold</b> & c" in ov.plain_text() and "<i>x</i>" in ov.plain_text()
+
+
+def test_overlay_window_flags(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    flags = SubtitleOverlay().windowFlags()
+    assert flags & Qt.WindowType.FramelessWindowHint and flags & Qt.WindowType.WindowStaysOnTopHint
+
+
+# ---- 主視窗 ----
+
+class FakePipeline:
+    def __init__(self, on_line, on_status):
+        self.on_line, self.on_status = on_line, on_status
+        self.started = self.stopped = False
+
+    def start(self):
+        self.started = True
+        self.on_status(PipelineStatus("running"))
+
+    def stop(self, timeout=5.0):
+        self.stopped = True
+        self.on_status(PipelineStatus("idle"))
+
+
+class FakeController:
+    device_label = "CPU"
+    model_label = "small"
+
+    def __init__(self):
+        self.pipelines = []
+        self.auto_language = None
+        self.shutdown_called = False
+        self.translator_settings = None
+
+    def output_devices(self):
+        return ["喇叭 A", "耳機 B"]
+
+    def create_pipeline(self, audio_device, on_line, on_status):
+        p = FakePipeline(on_line, on_status)
+        self.pipelines.append((audio_device, p))
+        return p
+
+    def set_auto_language(self, enabled):
+        self.auto_language = enabled
+
+    def set_translator(self, mode, url, model):
+        self.translator_settings = (mode, url, model)
+
+    def shutdown(self):
+        self.shutdown_called = True
+
+
+@pytest.fixture
+def window(qapp, tmp_path):
+    from livetranslate.ui.main_window import MainWindow
+
+    ctl = FakeController()
+    w = MainWindow(AppConfig(), ctl, config_path=tmp_path / "config.json")
+    w.set_ready(True, "就緒")
+    yield w, ctl
+    w.overlay.close()
+
+
+def test_main_window_start_stop_with_fakes(qapp, window):
+    w, ctl = window
+    w.start_button.click()
+    flush(qapp)
+    assert ctl.pipelines and ctl.pipelines[0][1].started
+    assert "辨識中" in w.status_label.text()
+    assert w.overlay.isVisible()
+    w.stop_button.click()
+    flush(qapp)
+    assert ctl.pipelines[0][1].stopped
+    assert "已停止" in w.status_label.text()
+
+
+def test_start_disabled_until_ready(qapp, tmp_path):
+    from livetranslate.ui.main_window import MainWindow
+
+    w = MainWindow(AppConfig(), FakeController(), config_path=tmp_path / "c.json")
+    assert not w.start_button.isEnabled()
+    w.set_ready(True, "就緒")
+    assert w.start_button.isEnabled()
+    w.overlay.close()
+
+
+def test_lines_from_worker_thread_reach_overlay_and_transcript(qapp, window):
+    import threading
+
+    w, ctl = window
+    w.start_button.click()
+    pipe = ctl.pipelines[0][1]
+    t = threading.Thread(target=lambda: pipe.on_line(line(7)))
+    t.start()
+    t.join()
+    flush(qapp)
+    assert "譯7" in w.overlay.plain_text()
+    assert w.transcript.lines[-1].source == "sentence 7"
+
+
+def test_error_status_shows_message_and_resets_buttons(qapp, window):
+    w, ctl = window
+    w.start_button.click()
+    ctl.pipelines[0][1].on_status(PipelineStatus("error", message="找不到播放裝置，請重新選擇音源"))
+    flush(qapp)
+    assert "找不到播放裝置" in w.status_label.text()
+    assert w.start_button.isEnabled() and not w.stop_button.isEnabled()
+
+
+def test_latency_and_skipped_display(qapp, window):
+    w, ctl = window
+    w.start_button.click()
+    ctl.pipelines[0][1].on_status(PipelineStatus("running", skipped=2, latencies=[1.0, 2.0]))
+    flush(qapp)
+    assert "1.5" in w.latency_label.text() and "2" in w.latency_label.text()
+
+
+def test_selected_audio_device_passed(qapp, window):
+    w, ctl = window
+    w.device_combo.setCurrentText("耳機 B")
+    w.start_button.click()
+    assert ctl.pipelines[0][0] == "耳機 B"
+
+
+def test_auto_language_checkbox(qapp, window):
+    w, ctl = window
+    w.auto_language_check.setChecked(True)
+    assert ctl.auto_language is True and w.config.auto_language is True
+
+
+def test_close_saves_config_and_shuts_down(qapp, window, tmp_path):
+    from livetranslate.config import load_config
+
+    w, ctl = window
+    w.font_spin.setValue(36)
+    w.close()
+    flush(qapp)
+    assert ctl.shutdown_called
+    assert load_config(tmp_path / "config.json").overlay_font_size == 36
+
+
+def test_export_writes_srt(qapp, window, tmp_path):
+    w, _ = window
+    w.transcript.add(line(1))
+    w.export_to(tmp_path / "out.srt")
+    assert "sentence 1" in (tmp_path / "out.srt").read_text(encoding="utf-8-sig")
+
+
+# ---- 下載對話框 ----
+
+def test_download_dialog_success(qapp, tmp_path):
+    from livetranslate.models import ModelSpec
+    from livetranslate.ui.download_dialog import DownloadDialog
+
+    spec = ModelSpec("m", "gguf", "o/r", "m.gguf", 4, None)
+
+    def fake_download(url, part, progress):
+        part.write_bytes(b"abcd")
+        progress(4, 4)
+
+    dlg = DownloadDialog([spec], tmp_path, download=fake_download)
+    assert dlg.run_blocking() is True
+    assert (tmp_path / "m.gguf").read_bytes() == b"abcd"
+
+
+def test_download_dialog_failure_reports_error(qapp, tmp_path):
+    from livetranslate.models import ModelSpec
+    from livetranslate.ui.download_dialog import DownloadDialog
+
+    spec = ModelSpec("m", "gguf", "o/r", "m.gguf", 4, None)
+
+    def failing(url, part, progress):
+        raise OSError("網路中斷")
+
+    dlg = DownloadDialog([spec], tmp_path, download=failing)
+    assert dlg.run_blocking() is False
+    assert "網路中斷" in dlg.error_text()
+    assert not dlg.retry_button.isHidden()  # 失敗後出現「重試」
+
+
+def test_overlay_grows_to_fit_long_lines_keeping_bottom(qapp):
+    """長句不能被截掉；長高時下緣位置不變（字幕通常放在畫面下方）。"""
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show()
+    ov.setGeometry(100, 500, 800, 180)
+    flush(qapp)
+    bottom = ov.geometry().bottom()
+    long_en = "All nouns alongside the words say for you always begin with a capital letter, " * 2
+    long_zh = "所有與相關的名詞，即使出現在句子中間，也必須以大寫字母開頭。" * 3
+    for i in range(2):
+        ov.show_line(SubtitleLine(long_en, long_zh, "en", i, i + 1, 0.1))
+    flush(qapp)
+    label = ov._label
+    assert label.height() >= label.heightForWidth(label.width())
+    assert ov.geometry().bottom() == bottom

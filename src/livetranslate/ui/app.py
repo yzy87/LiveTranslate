@@ -1,0 +1,179 @@
+"""圖形介面入口：決定裝置 → 下載缺少的模型 → 背景載入辨識模型與翻譯引擎 → 主視窗。"""
+import logging
+import sys
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from ..config import AppConfig, load_config
+from ..hardware import detect_device
+from ..models import MODEL_REGISTRY, model_path, models_for
+from ..paths import app_dir, logs_dir, models_dir
+
+log = logging.getLogger(__name__)
+
+
+def find_llama_exe(device: str) -> Path | None:
+    """打包後在 exe 旁的 llama/；開發時在 packaging/vendor/llama-cuda 或 llama-cpu。"""
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).parent
+        candidates = [base / "llama" / "llama-server.exe"]
+    else:
+        vendor = Path(__file__).resolve().parents[3] / "packaging" / "vendor"
+        order = ["llama-cuda", "llama-cpu"] if device == "cuda" else ["llama-cpu", "llama-cuda"]
+        candidates = [vendor / d / "llama-server.exe" for d in order]
+    return next((c for c in candidates if c.is_file()), None)
+
+
+class Controller(QObject):
+    """持有辨識模型與翻譯引擎，替主視窗建立 pipeline。"""
+
+    ready = Signal(bool, str)
+
+    def __init__(self, config: AppConfig, device: str) -> None:
+        super().__init__()
+        self.config = config
+        self.device = device
+        self.device_label = "GPU" if device == "cuda" else "CPU"
+        whisper_id = "whisper-large-v3-turbo" if device == "cuda" else "whisper-small"
+        self.whisper_spec = MODEL_REGISTRY[whisper_id]
+        self.mt_spec = MODEL_REGISTRY["mt-gpu" if device == "cuda" else "mt-cpu"]
+        self.model_label = whisper_id.removeprefix("whisper-")
+        self.transcriber = None
+        self.server = None
+        self._mode = config.translator_mode
+        self._url = config.external_url
+        self._model = config.external_model
+        self._lock = threading.Lock()
+
+    # ---- 載入 ----
+    def load_async(self) -> None:
+        threading.Thread(target=self._load, daemon=True, name="model-load").start()
+
+    def _load(self) -> None:
+        try:
+            from ..transcriber import Transcriber
+
+            compute = "float16" if self.device == "cuda" else "int8"
+            self.transcriber = Transcriber(
+                str(model_path(self.whisper_spec, models_dir())), self.device, compute,
+                language=None if self.config.auto_language else "en",
+            )
+        except Exception as e:
+            log.exception("載入辨識模型失敗")
+            self.ready.emit(False, f"載入辨識模型失敗：{e}")
+            return
+        msg = self._start_server()
+        self.ready.emit(True, msg)
+
+    def _start_server(self) -> str:
+        from ..llama_server import LlamaServer
+
+        exe = find_llama_exe(self.device)
+        if exe is None:
+            return "就緒（找不到內建翻譯引擎，請改用外部伺服器）"
+        try:
+            srv = LlamaServer(
+                exe, model_path(self.mt_spec, models_dir()),
+                n_gpu_layers=99 if self.device == "cuda" else 0,
+                log_path=logs_dir() / "llama-server.log",
+            )
+            srv.start()
+            srv.wait_ready(180)
+            with self._lock:
+                self.server = srv
+            return f"就緒（{self.device_label}）"
+        except Exception as e:
+            log.exception("翻譯引擎啟動失敗")
+            return f"就緒，但內建翻譯引擎啟動失敗：{str(e).splitlines()[0]}（可改用外部伺服器）"
+
+    # ---- 給主視窗用 ----
+    def output_devices(self) -> list[str]:
+        try:
+            from ..audio.loopback import list_output_devices
+
+            return list_output_devices()
+        except Exception:
+            log.exception("列出播放裝置失敗")
+            return []
+
+    def set_auto_language(self, enabled: bool) -> None:
+        if self.transcriber is not None:
+            self.transcriber.language = None if enabled else "en"
+
+    def set_translator(self, mode: str, url: str, model: str) -> None:
+        self._mode, self._url, self._model = mode, url, model
+
+    def _make_translator(self):
+        from ..translator import Translator
+
+        if self._mode == "external":
+            if not self._url:
+                raise RuntimeError("請填寫外部翻譯伺服器的網址")
+            return Translator(self._url, self._model)
+        with self._lock:
+            srv = self.server
+        if srv is None:
+            raise RuntimeError("內建翻譯引擎沒有啟動，請改用外部伺服器")
+        return Translator(srv.base_url)
+
+    def create_pipeline(self, audio_device, on_line, on_status):
+        from ..audio.loopback import LoopbackSource
+        from ..pipeline import Pipeline
+        from ..segmenter import Segmenter, SileroVad
+
+        if self.transcriber is None:
+            raise RuntimeError("辨識模型尚未載入")
+        return Pipeline(
+            LoopbackSource(audio_device), Segmenter(SileroVad()), self.transcriber,
+            self._make_translator(), on_line, on_status,
+        )
+
+    def shutdown(self) -> None:
+        with self._lock:
+            srv, self.server = self.server, None
+        if srv is not None:
+            srv.stop()
+
+
+def _ensure_models(device: str) -> bool:
+    from ..models import is_ready
+    from .download_dialog import DownloadDialog
+
+    dest = models_dir()
+    missing = [s for s in models_for(device) if not is_ready(s, dest)]
+    if not missing:
+        return True
+    # 失敗時對話框內有「重試」；使用者按取消或關掉就結束
+    return DownloadDialog(missing, dest).exec() == DownloadDialog.DialogCode.Accepted
+
+
+def run_gui() -> int:
+    from .main_window import MainWindow
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[logging.FileHandler(logs_dir() / "livetranslate.log", encoding="utf-8")],
+        force=True,
+    )
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName("LiveTranslate")
+    config_path = app_dir() / "config.json"
+    config = load_config(config_path)
+    device = detect_device() if config.device == "auto" else config.device
+    log.info("使用裝置：%s", device)
+
+    if not _ensure_models(device):
+        QMessageBox.warning(None, "LiveTranslate", "沒有模型無法使用，下次開啟時會再嘗試下載。")
+        return 1
+
+    controller = Controller(config, device)
+    window = MainWindow(config, controller, config_path)
+    controller.ready.connect(window.set_ready)
+    window.set_ready(False, "載入模型中…（第一次使用顯示卡時約需 15 秒）")
+    window.show()
+    controller.load_async()
+    return app.exec()

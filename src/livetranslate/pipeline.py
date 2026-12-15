@@ -77,6 +77,7 @@ class Pipeline:
         self._capture_done = threading.Event()
         self._asr_done = threading.Event()
         self._finished = threading.Event()
+        self._closed = False  # stop() 結束後不再送出任何狀態
         self._threads: list[threading.Thread] = []
 
     # ---- 狀態 ----
@@ -87,6 +88,8 @@ class Pipeline:
 
     def _update(self, **changes) -> None:
         with self._lock:
+            if self._closed:
+                return
             for k, v in changes.items():
                 setattr(self._status, k, v)
             snapshot = replace(self._status, latencies=list(self._status.latencies))
@@ -114,6 +117,9 @@ class Pipeline:
             try:
                 fn()
             except Exception as e:  # 任何未預期錯誤：停下整條流程並顯示原因
+                if self._stop.is_set():  # 停止過程中音源被關閉等，屬正常
+                    log.debug("停止時的例外：%s", e)
+                    return
                 log.exception("pipeline 執行緒錯誤")
                 self._fail(f"發生錯誤：{e}")
 
@@ -142,6 +148,8 @@ class Pipeline:
         # 超過時間還沒結束的 daemon 執行緒就放著，不讓 stop 卡住
         if self.status.state != "error":
             self._update(state="idle")
+        with self._lock:
+            self._closed = True
         self._finished.set()
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -155,7 +163,8 @@ class Pipeline:
                 try:
                     chunk = self.source.read(_POLL)
                 except AudioSourceError as e:
-                    self._fail(str(e))
+                    if not self._stop.is_set():
+                        self._fail(str(e))
                     return
                 if chunk is None:
                     if self.source.finished:

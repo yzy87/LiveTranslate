@@ -47,3 +47,40 @@ def test_wav_source_realtime_paces(fixture_wav):
     for _ in range(5):
         src.read(1.0)
     assert time.monotonic() - t >= 0.35  # 5 塊 × 100 ms，至少照實際時間送出
+
+
+class _FakeStream:
+    def __init__(self, active=True):
+        self.active = active
+
+    def is_active(self):
+        return self.active
+
+
+def _loopback_with(stream):
+    from livetranslate.audio.loopback import LoopbackSource
+
+    src = LoopbackSource()
+    src._stream = stream
+    return src
+
+
+def test_loopback_silence_returns_zeros_of_elapsed_time():
+    """Windows 沒有聲音在播時不送任何資料（2026-12-15 實測 3 秒收到 0 塊）。
+    要補上等長的靜音，切句器才知道句子結束了，影片暫停時最後一句才會出現。"""
+    out = _loopback_with(_FakeStream(active=True)).read(0.1)
+    assert out is not None and out.dtype == np.float32
+    assert len(out) == 1600 and not out.any()
+
+
+def test_loopback_inactive_stream_raises():
+    import pytest
+
+    from livetranslate.audio.source import AudioSourceError
+
+    with pytest.raises(AudioSourceError):
+        _loopback_with(_FakeStream(active=False)).read(0.05)
+
+
+def test_loopback_stopped_returns_none():
+    assert _loopback_with(None).read(0.05) is None

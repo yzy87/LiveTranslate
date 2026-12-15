@@ -1,5 +1,6 @@
 """擷取喇叭正在播放的聲音（WASAPI loopback，不需要虛擬音效卡）。"""
 import queue
+import threading
 
 import numpy as np
 import soxr
@@ -34,6 +35,7 @@ class LoopbackSource:
         self._resampler = None
         self._channels = 2
         self.device_label = ""
+        self._stop_lock = threading.Lock()
 
     def _pick_device(self, p) -> dict:
         import pyaudiowpatch as pa
@@ -93,13 +95,21 @@ class LoopbackSource:
         try:
             data = self._q.get(timeout=timeout)
         except queue.Empty:
-            if self._stream is not None and not self._stream.is_active():
+            stream = self._stream  # 只讀一次：另一條執行緒可能正在 stop()
+            if stream is None:
+                return None
+            if not stream.is_active():
                 raise AudioSourceError(DEVICE_LOST)
-            return None
+            # Windows 沒有聲音在播時不送資料；補上等長的靜音，切句器才會判斷句子結束、時間軸也不會停住
+            return np.zeros(int(TARGET_SR * timeout), np.float32)
         mono = _to_mono(np.frombuffer(data, dtype=np.float32), self._channels)
         return self._resampler.resample_chunk(np.ascontiguousarray(mono, dtype=np.float32))
 
     def stop(self) -> None:
+        with self._stop_lock:  # pipeline 出錯與使用者按停止可能同時呼叫
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         self.finished = True
         stream, self._stream = self._stream, None
         if stream is not None:

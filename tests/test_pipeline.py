@@ -117,3 +117,40 @@ def test_status_callback_receives_copies():
     _, _, statuses, _ = run(ListSource(numbered_chunks(3)))
     assert statuses[0].state == "running" and statuses[-1].state == "idle"
     assert statuses[0] is not statuses[-1]
+
+
+def test_no_status_after_stop_returns():
+    """停止後還在跑的翻譯失敗了，也不能再送狀態（否則會干擾使用者剛開始的新流程）。"""
+    class SlowFailTranslator(FakeTranslator):
+        def translate(self, text):
+            time.sleep(1.0)
+            raise TranslationError("逾時")
+
+    statuses = []
+    p = Pipeline(ListSource(numbered_chunks(1), endless=True), PassSegmenter(), FakeTranscriber(),
+                 SlowFailTranslator(), on_line=lambda ln: None, on_status=statuses.append)
+    p.start()
+    time.sleep(0.3)  # 翻譯正在進行
+    p.stop(timeout=0.2)
+    n = len(statuses)
+    time.sleep(1.5)  # 等翻譯逾時
+    assert statuses[n - 1].state == "idle"
+    assert statuses[n:] == []
+
+
+def test_source_error_during_stop_is_not_reported_as_error():
+    """停止時音源被關掉，讀取丟出例外屬正常，不能變成「錯誤」狀態。"""
+    class ClosingSource(ListSource):
+        def read(self, timeout):
+            time.sleep(0.1)  # 模擬讀取等待中，此時使用者按停止
+            if self.stopped:
+                raise OSError("Stream closed")
+            return None
+
+    p = Pipeline(ClosingSource([], endless=True), PassSegmenter(), FakeTranscriber(), FakeTranslator(),
+                 on_line=lambda ln: None, on_status=lambda s: None)
+    p.start()
+    time.sleep(0.2)
+    p.stop()
+    time.sleep(0.3)
+    assert p.status.state == "idle"

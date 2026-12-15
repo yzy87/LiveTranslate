@@ -60,6 +60,7 @@ class MainWindow(QMainWindow):
         self.transcript = TranscriptLog()
         self.pipeline = None
         self._ready = False
+        self._gen = 0  # 每次開始 +1；舊流程晚到的狀態與字幕依編號丟掉
         self._bridge = _Bridge()
         self._bridge.line.connect(self._on_line)
         self._bridge.status.connect(self._on_status)
@@ -182,8 +183,12 @@ class MainWindow(QMainWindow):
         audio_device = None if device == DEFAULT_DEVICE else device
         self.config.audio_device = audio_device
         try:
+            self._gen += 1
+            gen = self._gen
             self.pipeline = self.controller.create_pipeline(
-                audio_device, self._bridge.line.emit, self._bridge.status.emit
+                audio_device,
+                lambda ln, g=gen: self._bridge.line.emit((g, ln)),
+                lambda st, g=gen: self._bridge.status.emit((g, st)),
             )
             self._set_running(True)
             self.overlay.clear()
@@ -199,13 +204,21 @@ class MainWindow(QMainWindow):
         if p is not None:
             self.status_label.setText("停止中…")
             p.stop()
+            self._gen += 1  # 之後才送到的舊狀態一律忽略
+            self.status_label.setText("已停止")
         self._set_running(False)
 
-    def _on_line(self, line: SubtitleLine) -> None:
+    def _on_line(self, payload) -> None:
+        gen, line = payload
+        if gen != self._gen:
+            return
         self.transcript.add(line)
         self.overlay.show_line(line)
 
-    def _on_status(self, st: PipelineStatus) -> None:
+    def _on_status(self, payload) -> None:
+        gen, st = payload
+        if gen != self._gen:
+            return
         if st.state == "running":
             text = "辨識中" + (f"　⚠ {st.message}" if st.message else "")
         elif st.state == "stopping":

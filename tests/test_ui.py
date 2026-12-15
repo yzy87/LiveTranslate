@@ -249,3 +249,22 @@ def test_overlay_grows_to_fit_long_lines_keeping_bottom(qapp):
     label = ov._label
     assert label.height() >= label.heightForWidth(label.width())
     assert ov.geometry().bottom() == bottom
+
+
+def test_stale_status_from_previous_run_is_ignored(qapp, window):
+    """舊流程停止後才送來的 idle／error 狀態與字幕，不能影響新開始的流程。"""
+    w, ctl = window
+    w.start_button.click()
+    w.stop_button.click()
+    w.start_button.click()
+    flush(qapp)
+    old, new = ctl.pipelines[0][1], ctl.pipelines[1][1]
+    old.on_status(PipelineStatus("idle", message="翻譯失敗：逾時"))
+    old.on_status(PipelineStatus("error", message="發生錯誤"))
+    old.on_line(line(9))
+    flush(qapp)
+    assert w.stop_button.isEnabled() and not w.start_button.isEnabled()
+    assert "譯9" not in w.overlay.plain_text()
+    w.stop_button.click()
+    flush(qapp)
+    assert new.stopped

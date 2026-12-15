@@ -159,6 +159,7 @@ def run_gui() -> int:
         handlers=[logging.FileHandler(logs_dir() / "livetranslate.log", encoding="utf-8")],
         force=True,
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # 健康檢查每 0.25 秒一次，不寫進日誌
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("LiveTranslate")
     config_path = app_dir() / "config.json"

@@ -28,7 +28,7 @@ import soundfile as sf
 from eval.fleurs import load_fleurs_pairs
 from eval.metrics import corpus_chrf, percentile, wer
 from livetranslate.audio.source import WavFileSource
-from livetranslate.llama_server import LlamaServer
+from livetranslate.llama_server import LlamaServer, find_llama_exe
 from livetranslate.models import MODEL_REGISTRY, is_ready, model_path
 from livetranslate.paths import models_dir
 from livetranslate.pipeline import Pipeline
@@ -37,7 +37,6 @@ from livetranslate.segmenter import Segmenter, SileroVad
 from livetranslate.transcriber import Transcriber
 from livetranslate.translator import TranslationError, Translator
 from livetranslate.types import Segment
-from livetranslate.ui.app import find_llama_exe
 
 RESULTS = Path(__file__).parent / "results"
 

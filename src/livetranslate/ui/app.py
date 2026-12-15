@@ -9,22 +9,13 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..config import AppConfig, load_config
 from ..hardware import detect_device
+from ..llama_server import find_llama_exe
 from ..models import MODEL_REGISTRY, model_path, models_for
 from ..paths import app_dir, logs_dir, models_dir
 
 log = logging.getLogger(__name__)
 
 
-def find_llama_exe(device: str) -> Path | None:
-    """打包後在 exe 旁的 llama/；開發時在 packaging/vendor/llama-cuda 或 llama-cpu。"""
-    if getattr(sys, "frozen", False):
-        base = Path(sys.executable).parent
-        candidates = [base / "llama" / "llama-server.exe"]
-    else:
-        vendor = Path(__file__).resolve().parents[3] / "packaging" / "vendor"
-        order = ["llama-cuda", "llama-cpu"] if device == "cuda" else ["llama-cpu", "llama-cuda"]
-        candidates = [vendor / d / "llama-server.exe" for d in order]
-    return next((c for c in candidates if c.is_file()), None)
 
 
 class Controller(QObject):

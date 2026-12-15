@@ -5,6 +5,7 @@
 import ctypes
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from ctypes import wintypes
@@ -171,3 +172,14 @@ class LlamaServer:
                 p.wait(5)
         if self._log is not None and not self._log.closed:
             self._log.close()
+
+def find_llama_exe(device: str) -> Path | None:
+    """打包後在 exe 旁的 llama/；開發時在 packaging/vendor/llama-cuda 或 llama-cpu。"""
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).parent
+        candidates = [base / "llama" / "llama-server.exe"]
+    else:
+        vendor = Path(__file__).resolve().parents[2] / "packaging" / "vendor"
+        order = ["llama-cuda", "llama-cpu"] if device == "cuda" else ["llama-cpu", "llama-cuda"]
+        candidates = [vendor / d / "llama-server.exe" for d in order]
+    return next((c for c in candidates if c.is_file()), None)

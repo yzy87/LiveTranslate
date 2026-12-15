@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.superpowers/
+packaging/vendor/
+dist/
+build/
+eval/data/
+spikes/out/
+.pytest_cache/

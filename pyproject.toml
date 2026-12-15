@@ -1,0 +1,46 @@
+[project]
+name = "livetranslate"
+version = "0.1.0"
+description = "即時擷取電腦聲音，本地模型英翻中字幕"
+readme = "README.md"
+authors = [
+    { name = "yzy67" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "faster-whisper>=1.2.1",
+    "httpx>=0.29.0",
+    "huggingface-hub>=2.7.0",
+    "numpy>=2.5.5",
+    "opencc>=1.4.2",
+    "pyaudiowpatch>=0.2.12.9",
+    "pyside6-essentials>=6.12.1",
+    "soundfile>=0.14.0",
+    "soxr>=1.2.0",
+]
+
+[project.scripts]
+livetranslate = "livetranslate.__main__:main"
+
+[project.optional-dependencies]
+gpu = [
+    "nvidia-cublas-cu12>=12.8,<12.9.3",
+    "nvidia-cudnn-cu12>=9,<10",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.2,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "jiwer>=4.0.0",
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+    "sacrebleu>=2.6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: 需要真實模型或下載，預設不跑（用 -m slow 執行）"]

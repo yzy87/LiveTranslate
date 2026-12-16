@@ -37,6 +37,21 @@ def test_overlay_shows_latest_two_lines(qapp):
     assert "sentence 2" in text and "譯2" in text and "sentence 3" in text and "譯3" in text
 
 
+def test_overlay_dims_previous_line(qapp):
+    """使用者回報「慢一句」：兩句一樣亮時眼睛會先讀上面的舊句。新句要比舊句醒目。"""
+    import re
+
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(line(1))
+    ov.show_line(line(2))
+    html = ov._label.text()
+    color = lambda word: re.search(r'color:(#[0-9a-f]{6})">' + word, html).group(1)  # noqa: E731
+    assert color("譯1") != color("譯2") and color("sentence 1") != color("sentence 2")
+    assert color("譯2") == "#ffe27a"  # 新句維持原本的亮黃
+
+
 def test_overlay_failed_translation_text(qapp):
     from livetranslate.ui.overlay import SubtitleOverlay
 

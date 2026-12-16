@@ -67,14 +67,15 @@ class SubtitleOverlay(QWidget):
         en = max(10, round(self._font_size / 1.2))  # 中文是英文的 1.2 倍
         zh = self._font_size
         blocks = []
-        for ln in self._lines:
+        for i, ln in enumerate(self._lines):
+            latest = i == len(self._lines) - 1  # 舊句調暗，眼睛先看到最新一句
             src = html.escape(ln.source)
             if ln.translation is None:
-                tr = f'<span style="color:#9a9a9a">{html.escape(FAILED)}</span>'
+                tr = f'<span style="color:{"#9a9a9a" if latest else "#6e6e6e"}">{html.escape(FAILED)}</span>'
             else:
-                tr = f'<span style="color:#ffe27a">{html.escape(ln.translation)}</span>'
+                tr = f'<span style="color:{"#ffe27a" if latest else "#a8986a"}">{html.escape(ln.translation)}</span>'
             blocks.append(
-                f'<div style="font-size:{en}px; color:#f2f2f2">{src}</div>'
+                f'<div style="font-size:{en}px; color:{"#f2f2f2" if latest else "#9a9a9a"}">{src}</div>'
                 f'<div style="font-size:{zh}px; font-weight:600; margin-bottom:6px">{tr}</div>'
             )
         if not blocks:

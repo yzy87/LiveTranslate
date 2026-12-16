@@ -268,3 +268,71 @@ def test_stale_status_from_previous_run_is_ignored(qapp, window):
     w.stop_button.click()
     flush(qapp)
     assert new.stopped
+
+
+class _FakeTranscriber:
+    def __init__(self, language):
+        self.language = language
+
+
+def _controller(device, factory, config=None):
+    from livetranslate.ui.app import Controller
+
+    ctl = Controller(config or AppConfig(), device, transcriber_factory=factory)
+    ctl._start_server = lambda: "就緒"  # 不啟動真的翻譯引擎
+    got = []
+    ctl.ready.connect(lambda ok, msg: got.append((ok, msg)))
+    return ctl, got
+
+
+def test_controller_falls_back_to_cpu_when_gpu_load_fails(qapp):
+    """顯示卡記憶體不足或缺 DLL 時，改用 CPU，不能讓程式整個不能用。"""
+    calls = []
+
+    def factory(path, device, compute, language):
+        calls.append((device, compute))
+        if device == "cuda":
+            raise RuntimeError("CUDA failed with error out of memory")
+        return _FakeTranscriber(language)
+
+    ctl, got = _controller("cuda", factory)
+    ctl._load()
+    assert calls == [("cuda", "float16"), ("cpu", "int8")]
+    assert got[-1][0] is True and "CPU" in got[-1][1]
+    assert ctl.transcriber is not None
+
+
+def test_controller_cpu_load_failure_reports_error(qapp):
+    def factory(path, device, compute, language):
+        raise RuntimeError("模型檔損壞")
+
+    ctl, got = _controller("cpu", factory)
+    ctl._load()
+    assert got[-1][0] is False and "模型檔損壞" in got[-1][1]
+
+
+def test_auto_language_toggled_during_load_is_applied(qapp):
+    cfg = AppConfig(auto_language=False)
+
+    def factory(path, device, compute, language):
+        ctl.set_auto_language(True)  # 使用者在載入期間勾選
+        cfg.auto_language = True
+        return _FakeTranscriber(language)
+
+    ctl, _ = _controller("cpu", factory, cfg)
+    ctl._load()
+    assert ctl.transcriber.language is None  # None = 自動判斷
+
+
+def test_transcript_time_continues_across_restarts(qapp, window):
+    """停止再開始後，每段的時間從 0 重算；匯出的 srt 時間軸不能倒退。"""
+    w, ctl = window
+    w.start_button.click()
+    ctl.pipelines[0][1].on_line(SubtitleLine("first", "一", "en", 100.0, 102.0, 0.1))
+    flush(qapp)
+    w.stop_button.click()
+    w.start_button.click()
+    ctl.pipelines[1][1].on_line(SubtitleLine("second", "二", "en", 1.0, 3.0, 0.1))
+    flush(qapp)
+    starts = [ln.start for ln in w.transcript.lines]
+    assert starts == sorted(starts) and w.transcript.lines[1].start >= 102.0

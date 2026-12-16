@@ -18,13 +18,20 @@ log = logging.getLogger(__name__)
 
 
 
+def _default_transcriber(path: str, device: str, compute: str, language):
+    from ..transcriber import Transcriber
+
+    return Transcriber(path, device, compute, language=language)
+
+
 class Controller(QObject):
     """持有辨識模型與翻譯引擎，替主視窗建立 pipeline。"""
 
     ready = Signal(bool, str)
 
-    def __init__(self, config: AppConfig, device: str) -> None:
+    def __init__(self, config: AppConfig, device: str, transcriber_factory=None) -> None:
         super().__init__()
+        self._transcriber_factory = transcriber_factory or _default_transcriber
         self.config = config
         self.device = device
         self.device_label = "GPU" if device == "cuda" else "CPU"
@@ -44,41 +51,63 @@ class Controller(QObject):
         threading.Thread(target=self._load, daemon=True, name="model-load").start()
 
     def _load(self) -> None:
+        path = str(model_path(self.whisper_spec, models_dir()))
+        language = None if self.config.auto_language else "en"
+        note = ""
         try:
-            from ..transcriber import Transcriber
-
             compute = "float16" if self.device == "cuda" else "int8"
-            self.transcriber = Transcriber(
-                str(model_path(self.whisper_spec, models_dir())), self.device, compute,
-                language=None if self.config.auto_language else "en",
-            )
+            transcriber = self._transcriber_factory(path, self.device, compute, language)
         except Exception as e:
-            log.exception("載入辨識模型失敗")
-            self.ready.emit(False, f"載入辨識模型失敗：{e}")
-            return
+            if self.device != "cuda":
+                log.exception("載入辨識模型失敗")
+                self.ready.emit(False, f"載入辨識模型失敗：{e}")
+                return
+            # 顯示卡記憶體不足、缺 DLL 等：改用 CPU（同一個模型，較慢）
+            log.exception("顯示卡無法載入辨識模型，改用 CPU")
+            try:
+                transcriber = self._transcriber_factory(path, "cpu", "int8", language)
+            except Exception as e2:
+                log.exception("CPU 也無法載入辨識模型")
+                self.ready.emit(False, f"載入辨識模型失敗：{e2}")
+                return
+            note = f"；顯示卡無法使用（{str(e).splitlines()[0][:60]}），辨識已改用 CPU，速度較慢"
+        # 載入期間使用者可能切換了「自動判斷語言」，以最新設定為準
+        transcriber.language = None if self.config.auto_language else "en"
+        self.transcriber = transcriber
         msg = self._start_server()
-        self.ready.emit(True, msg)
+        self.ready.emit(True, msg + note)
 
     def _start_server(self) -> str:
-        from ..llama_server import LlamaServer
-
         exe = find_llama_exe(self.device)
         if exe is None:
             return "就緒（找不到內建翻譯引擎，請改用外部伺服器）"
         try:
-            srv = LlamaServer(
-                exe, model_path(self.mt_spec, models_dir()),
-                n_gpu_layers=99 if self.device == "cuda" else 0,
-                log_path=logs_dir() / "llama-server.log",
-            )
-            srv.start()
-            srv.wait_ready(180)
+            try:
+                srv = self._launch_server(exe, 99 if self.device == "cuda" else 0)
+            except RuntimeError:
+                if self.device != "cuda":
+                    raise
+                log.exception("翻譯引擎無法在顯示卡上啟動，改用 CPU")
+                srv = self._launch_server(exe, 0)
             with self._lock:
                 self.server = srv
             return f"就緒（{self.device_label}）"
         except Exception as e:
             log.exception("翻譯引擎啟動失敗")
             return f"就緒，但內建翻譯引擎啟動失敗：{str(e).splitlines()[0]}（可改用外部伺服器）"
+
+    def _launch_server(self, exe: Path, n_gpu_layers: int):
+        from ..llama_server import LlamaServer
+
+        srv = LlamaServer(exe, model_path(self.mt_spec, models_dir()), n_gpu_layers=n_gpu_layers,
+                          log_path=logs_dir() / "llama-server.log")
+        srv.start()
+        try:
+            srv.wait_ready(180)
+        except RuntimeError:
+            srv.stop()
+            raise
+        return srv
 
     # ---- 給主視窗用 ----
     def output_devices(self) -> list[str]:

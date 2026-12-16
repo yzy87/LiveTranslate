@@ -4,6 +4,7 @@
 這裡只負責介面，方便用假的 controller 測試。
 pipeline 的回呼來自其他執行緒，一律透過 Qt Signal 轉回介面執行緒。
 """
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
@@ -61,6 +62,7 @@ class MainWindow(QMainWindow):
         self.pipeline = None
         self._ready = False
         self._gen = 0  # 每次開始 +1；舊流程晚到的狀態與字幕依編號丟掉
+        self._time_offset = 0.0
         self._bridge = _Bridge()
         self._bridge.line.connect(self._on_line)
         self._bridge.status.connect(self._on_status)
@@ -185,6 +187,8 @@ class MainWindow(QMainWindow):
         try:
             self._gen += 1
             gen = self._gen
+            # 每次開始的時間從 0 算；接在上一段之後，匯出的 srt 時間軸才不會倒退
+            self._time_offset = self.transcript.lines[-1].end if self.transcript.lines else 0.0
             self.pipeline = self.controller.create_pipeline(
                 audio_device,
                 lambda ln, g=gen: self._bridge.line.emit((g, ln)),
@@ -212,6 +216,8 @@ class MainWindow(QMainWindow):
         gen, line = payload
         if gen != self._gen:
             return
+        if self._time_offset:
+            line = replace(line, start=line.start + self._time_offset, end=line.end + self._time_offset)
         self.transcript.add(line)
         self.overlay.show_line(line)
 

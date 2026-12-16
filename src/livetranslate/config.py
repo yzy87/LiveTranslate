@@ -16,8 +16,6 @@ _CHOICES = {
 @dataclass
 class AppConfig:
     device: str = "auto"  # auto | cuda | cpu
-    whisper_model_gpu: str = "large-v3-turbo"
-    whisper_model_cpu: str = "small"
     auto_language: bool = False
     translator_mode: str = "builtin"  # builtin | external
     external_url: str = "http://127.0.0.1:1234/v1"

@@ -31,6 +31,11 @@ def is_hallucination(text: str) -> bool:
     return _norm(text) in _HALLUCINATIONS
 
 
+def is_non_speech_marker(text: str) -> bool:
+    """「Music」「[Music]」「♪♪」：Whisper 聽到純伴奏時輸出的標記。"""
+    return re.sub(r"[\W_]+", "", text).lower() in {"", "music"}  # \W 不含中日文字
+
+
 class Transcriber:
     def __init__(
         self,
@@ -74,7 +79,7 @@ class Transcriber:
             if not (s.no_speech_prob > 0.6 and s.avg_logprob < -1.0)  # Whisper 的「沒有語音」判斷
         ]
         text = " ".join(s.text.strip() for s in kept).strip()
-        if not text:
+        if not text or is_non_speech_marker(text):
             return None
         if is_hallucination(text) and all(s.no_speech_prob > 0.2 for s in kept):
             return None

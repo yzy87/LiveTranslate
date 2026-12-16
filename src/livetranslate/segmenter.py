@@ -1,8 +1,10 @@
 """用 VAD 把連續音訊切成「一句話」。
 
 規則：停頓 silence_ms 就切；單句（含前後補白）最長 max_seconds 強制切；
-說話部分短於 min_seconds 的聲音丟掉（咳嗽、按鍵聲）。
+說話部分短於 min_seconds 的聲音丟掉（咳嗽、按鍵聲）；
+有聲音但 fallback_seconds 內都沒偵測到人聲（歌曲）時，整段送去辨識。
 """
+import math
 import time
 from collections import deque
 from pathlib import Path
@@ -68,6 +70,7 @@ class Segmenter:
         max_seconds: float = 8.0,
         min_seconds: float = 0.3,
         pad_ms: int = 200,
+        fallback_seconds: float = 6.0,
     ) -> None:
         self.vad = vad
         self.threshold = threshold
@@ -81,6 +84,11 @@ class Segmenter:
         self._pending = np.zeros(0, np.float32)
         self._pre: deque[np.ndarray] = deque(maxlen=self._pad_frames or 1)
         self._pos = 0  # 已處理的 frame 數 × n = 目前時間（取樣點）
+        # 歌曲的人聲蓋在伴奏下，Silero VAD 幾乎都判為「不是人聲」，但 Whisper 聽得懂。
+        # 有聲音卻這麼久都沒偵測到人聲時，整段直接送去辨識，由 Whisper 判斷有沒有人聲。
+        self._fallback_frames = max(1, math.ceil(fallback_seconds * SR / n))
+        self._idle: list[np.ndarray] = []
+        self._idle_start = 0
         self._reset_segment()
 
     def _reset_segment(self) -> None:
@@ -114,9 +122,11 @@ class Segmenter:
                 self._speech_frames = 1
                 self._trailing = 0
                 self._pre.clear()
-            elif self._pad_frames:
+                self._idle = []
+                return None
+            if self._pad_frames:
                 self._pre.append(frame)
-            return None
+            return self._idle_frame(frame, t)
 
         self._frames.append(frame)
         if prob >= self.neg_threshold:
@@ -131,6 +141,23 @@ class Segmenter:
         if len(self._frames) * self._n >= self._max_samples:
             return self._emit(len(self._frames), continue_speech=True)
         return None
+
+    def _idle_frame(self, frame: np.ndarray, t: int) -> Segment | None:
+        if not self._idle:
+            self._idle_start = t
+        self._idle.append(frame)
+        if len(self._idle) < self._fallback_frames:
+            return None
+        audio = np.concatenate(self._idle)
+        self._idle = []
+        if not np.any(audio):  # 沒有聲音在播時 loopback 補的是全 0，不送
+            return None
+        return Segment(
+            audio=audio,
+            start=self._idle_start / SR,
+            end=(self._idle_start + len(audio)) / SR,
+            ended_at=time.monotonic(),
+        )
 
     def _emit(self, keep_frames: int, continue_speech: bool) -> Segment | None:
         frames = self._frames[:keep_frames]
@@ -162,6 +189,7 @@ class Segmenter:
             keep = len(self._frames) - self._trailing + min(self._trailing, self._pad_frames)
             seg = self._emit(keep, continue_speech=False)
         self._reset_segment()
+        self._idle = []
         self._pending = np.zeros(0, np.float32)
         self.vad.reset()
         return [seg] if seg is not None else []

@@ -45,6 +45,17 @@ def test_is_hallucination():
     assert not is_hallucination("Thank you for coming to the lecture today.")
 
 
+def test_music_markers_are_not_subtitles():
+    """固定窗送純伴奏時，Whisper 會輸出「Music」「♪」這類標記，不是字幕。"""
+    from livetranslate.transcriber import is_non_speech_marker
+
+    assert is_non_speech_marker(" Music")
+    assert is_non_speech_marker("[Music]")
+    assert is_non_speech_marker("♪♪")
+    assert not is_non_speech_marker("Music is my life")
+    assert not is_non_speech_marker("我今天很開心。")  # 自動判斷語言時的中文不能被丟掉
+
+
 @pytest.mark.slow
 def test_transcribes_fixture():
     from livetranslate.transcriber import Transcriber

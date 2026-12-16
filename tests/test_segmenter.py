@@ -33,6 +33,25 @@ def test_short_pause_does_not_split():
     assert len(segs) == 1
 
 
+def test_sound_without_detected_speech_sent_in_fixed_windows():
+    """歌曲：伴奏一進來 Silero VAD 分數幾乎是 0（實測 JVKE《her》186 秒沒切出任何句子），
+    但辨識模型其實聽得懂歌詞。有聲音卻一直沒偵測到人聲時，每 6 秒送一段。"""
+    music = sine(13.0, amp=0.005)  # EnergyVad 視為「不是人聲」，但不是靜音
+    segs = feed_all(Segmenter(EnergyVad()), music)
+    assert len(segs) == 2
+    assert segs[0].start == 0.0 and segs[1].start == pytest.approx(segs[0].end)
+    assert all(s.end - s.start == pytest.approx(6.0, abs=0.05) for s in segs)
+
+
+def test_digital_silence_not_sent_in_fixed_windows():
+    assert feed_all(Segmenter(EnergyVad()), silence(20.0)) == []
+
+
+def test_speech_after_unrecognised_sound_still_segmented():
+    segs = feed_all(Segmenter(EnergyVad()), concat(sine(3.0, amp=0.005), sine(2.0), silence(1.0)))
+    assert len(segs) == 1 and 2.0 <= segs[0].end - segs[0].start <= 2.6
+
+
 def test_long_speech_cut_at_max_seconds():
     segs = feed_all(Segmenter(EnergyVad()), sine(20.0))
     assert all(s.end - s.start <= 8.0 + 1e-6 for s in segs)

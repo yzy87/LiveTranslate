@@ -143,7 +143,7 @@ class Segmenter:
             self._trailing = 0
         else:
             self._reset_segment()
-            if self._pad_frames:  # 句尾的靜音留給下一句當前補白
+            if self._pad_frames:  # 清掉前補白緩衝，下一句的前補白從之後的音訊重新累積
                 self._pre.clear()
         if speech < self._min_speech_frames or not frames:
             return None

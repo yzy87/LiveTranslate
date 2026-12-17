@@ -89,6 +89,7 @@ class Segmenter:
         self._fallback_frames = max(1, math.ceil(fallback_seconds * SR / n))
         self._idle: list[np.ndarray] = []
         self._idle_start = 0
+        self._seq = 0  # 每一句（含強制切的下一段、固定段）+1，從 1 開始
         self._reset_segment()
 
     def _reset_segment(self) -> None:
@@ -117,6 +118,7 @@ class Segmenter:
             if prob >= self.threshold:
                 pre = list(self._pre) if self._pad_frames else []
                 self._active = True
+                self._seq += 1
                 self._frames = pre + [frame]
                 self._start = t - len(pre) * self._n
                 self._speech_frames = 1
@@ -152,18 +154,22 @@ class Segmenter:
         self._idle = []
         if not np.any(audio):  # 沒有聲音在播時 loopback 補的是全 0，不送
             return None
+        self._seq += 1
         return Segment(
             audio=audio,
             start=self._idle_start / SR,
             end=(self._idle_start + len(audio)) / SR,
             ended_at=time.monotonic(),
+            seq=self._seq,
         )
 
     def _emit(self, keep_frames: int, continue_speech: bool) -> Segment | None:
         frames = self._frames[:keep_frames]
         speech = self._speech_frames
         start = self._start
-        if continue_speech:  # 強制切：下一段緊接著開始
+        seq = self._seq
+        if continue_speech:  # 強制切：下一段緊接著開始，算新的一句
+            self._seq += 1
             self._frames = []
             self._start = start + keep_frames * self._n
             self._speech_frames = 0
@@ -180,6 +186,20 @@ class Segmenter:
             start=start / SR,
             end=(start + len(audio)) / SR,
             ended_at=time.monotonic(),
+            seq=seq,
+        )
+
+    def partial(self) -> Segment | None:
+        """正在講的這句到目前為止的音訊（含前補白）；不在講話時回傳 None。"""
+        if not self._active or not self._frames:
+            return None
+        audio = np.concatenate(self._frames)
+        return Segment(
+            audio=audio,
+            start=self._start / SR,
+            end=(self._start + len(audio)) / SR,
+            ended_at=time.monotonic(),
+            seq=self._seq,
         )
 
     def flush(self) -> list[Segment]:

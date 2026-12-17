@@ -13,6 +13,7 @@ class Segment:
     start: float  # 秒，相對於開始擷取
     end: float
     ended_at: float  # time.monotonic()：切出這句的時刻，用來算延遲
+    seq: int = 0  # 句子編號：同一句講到一半的音訊與最終那段相同
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Transcript:
     start: float
     end: float
     ended_at: float
+    seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class SubtitleLine:
     start: float
     end: float
     latency: float  # 秒：顯示時 monotonic - ended_at
+    seq: int = 0
 
 
 @dataclass

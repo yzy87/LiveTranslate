@@ -89,4 +89,5 @@ class Transcriber:
             start=seg.start,
             end=seg.end,
             ended_at=seg.ended_at,
+            seq=seg.seq,
         )

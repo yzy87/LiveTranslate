@@ -99,7 +99,7 @@ class FakeTranscriber:
         if self.delay:
             _time.sleep(self.delay)
         text = self.text if self.text is not None else f"seg{int(seg.audio[0])}"
-        return Transcript(text, self.language, seg.start, seg.end, seg.ended_at)
+        return Transcript(text, self.language, seg.start, seg.end, seg.ended_at, seq=seg.seq)
 
 
 class FakeTranslator:

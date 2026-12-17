@@ -78,3 +78,31 @@ def test_silero_detects_quiet_speech(fixture_wav):
 @pytest.mark.slow
 def test_silero_ignores_silence():
     assert feed_all(Segmenter(SileroVad()), silence(10.0)) == []
+
+
+# ---- 邊講邊顯示：句子編號與講到一半的音訊 ----
+
+def test_partial_none_when_idle():
+    s = Segmenter(EnergyVad())
+    s.feed(silence(1.0))
+    assert s.partial() is None
+
+
+def test_partial_grows_then_matches_final():
+    s = Segmenter(EnergyVad())
+    assert s.feed(sine(1.5)) == []
+    p = s.partial()
+    assert p.seq == 1 and p.start == 0.0
+    assert 1.4 <= p.end - p.start <= 1.6
+    final = s.feed(silence(1.0))
+    assert len(final) == 1 and final[0].seq == 1 and final[0].start == p.start
+    assert s.partial() is None
+
+
+def test_forced_cut_starts_new_seq():
+    s = Segmenter(EnergyVad())
+    segs = []
+    for i in range(0, 20 * 16000, 1600):
+        segs += s.feed(sine(20.0)[i:i + 1600])
+    assert [x.seq for x in segs] == [1, 2]
+    assert s.partial().seq == 3

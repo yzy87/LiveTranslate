@@ -41,7 +41,7 @@ class Controller(Protocol):
     model_label: str
 
     def output_devices(self) -> list[str]: ...
-    def create_pipeline(self, audio_device: str | None, on_line, on_status): ...
+    def create_pipeline(self, audio_device: str | None, on_line, on_status, on_partial): ...
     def set_auto_language(self, enabled: bool) -> None: ...
     def set_translator(self, mode: str, url: str, model: str) -> None: ...
     def shutdown(self) -> None: ...
@@ -50,6 +50,7 @@ class Controller(Protocol):
 class _Bridge(QObject):
     line = Signal(object)
     status = Signal(object)
+    partial = Signal(object)
 
 
 class MainWindow(QMainWindow):
@@ -66,6 +67,7 @@ class MainWindow(QMainWindow):
         self._bridge = _Bridge()
         self._bridge.line.connect(self._on_line)
         self._bridge.status.connect(self._on_status)
+        self._bridge.partial.connect(self._on_partial)
 
         self.overlay = SubtitleOverlay(on_geometry_changed=self._save_overlay_geometry)
         self.overlay.set_style(config.overlay_font_size, config.overlay_opacity)
@@ -193,6 +195,7 @@ class MainWindow(QMainWindow):
                 audio_device,
                 lambda ln, g=gen: self._bridge.line.emit((g, ln)),
                 lambda st, g=gen: self._bridge.status.emit((g, st)),
+                lambda seq, text, g=gen: self._bridge.partial.emit((g, seq, text)),
             )
             self._set_running(True)
             self.overlay.clear()
@@ -220,6 +223,11 @@ class MainWindow(QMainWindow):
             line = replace(line, start=line.start + self._time_offset, end=line.end + self._time_offset)
         self.transcript.add(line)
         self.overlay.show_line(line)
+
+    def _on_partial(self, payload) -> None:
+        gen, seq, text = payload
+        if gen == self._gen:
+            self.overlay.show_partial(seq, text)
 
     def _on_status(self, payload) -> None:
         gen, st = payload

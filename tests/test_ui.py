@@ -1,4 +1,5 @@
 import os
+import re
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -78,8 +79,8 @@ def test_overlay_window_flags(qapp):
 # ---- 主視窗 ----
 
 class FakePipeline:
-    def __init__(self, on_line, on_status):
-        self.on_line, self.on_status = on_line, on_status
+    def __init__(self, on_line, on_status, on_partial=None):
+        self.on_line, self.on_status, self.on_partial = on_line, on_status, on_partial
         self.started = self.stopped = False
 
     def start(self):
@@ -104,8 +105,8 @@ class FakeController:
     def output_devices(self):
         return ["喇叭 A", "耳機 B"]
 
-    def create_pipeline(self, audio_device, on_line, on_status):
-        p = FakePipeline(on_line, on_status)
+    def create_pipeline(self, audio_device, on_line, on_status, on_partial=None):
+        p = FakePipeline(on_line, on_status, on_partial)
         self.pipelines.append((audio_device, p))
         return p
 
@@ -351,3 +352,86 @@ def test_transcript_time_continues_across_restarts(qapp, window):
     flush(qapp)
     starts = [ln.start for ln in w.transcript.lines]
     assert starts == sorted(starts) and w.transcript.lines[1].start >= 102.0
+
+
+# ---- 邊講邊顯示英文 ----
+
+def sline(i):
+    return SubtitleLine(f"sentence {i}", f"譯{i}", "en", i, i + 1, 0.5, seq=i)
+
+
+def test_overlay_partial_shown_below_latest_line(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(sline(1))
+    ov.show_line(sline(2))
+    ov.show_partial(3, "hello wor")
+    text = ov.plain_text()
+    assert "sentence 2" in text and "hello wor…" in text and "sentence 1" not in text
+    assert text.index("sentence 2") < text.index("hello wor")
+    assert re.search(r'font-style:italic[^>]*>hello wor', ov._label.text())
+
+
+def test_overlay_final_line_clears_partial(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(sline(2))
+    ov.show_partial(3, "x")
+    ov.show_line(sline(3))
+    text = ov.plain_text()
+    assert "x…" not in text and "sentence 2" in text and "sentence 3" in text
+
+
+def test_overlay_ignores_stale_partial(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_line(sline(3))
+    ov.show_partial(3, "old")
+    assert "old" not in ov.plain_text()
+
+
+def test_overlay_empty_partial_clears(qapp):
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.show_partial(3, "x")
+    ov.show_partial(3, "")
+    assert "x…" not in ov.plain_text()
+
+
+def test_partial_from_worker_reaches_overlay(qapp, window):
+    import threading
+
+    w, ctl = window
+    w.start_button.click()
+    t = threading.Thread(target=ctl.pipelines[0][1].on_partial, args=(1, "hi"))
+    t.start()
+    t.join()
+    flush(qapp)
+    assert "hi…" in w.overlay.plain_text()
+
+
+def test_partial_from_old_pipeline_ignored(qapp, window):
+    w, ctl = window
+    w.start_button.click()
+    w.stop_button.click()
+    w.start_button.click()
+    ctl.pipelines[0][1].on_partial(1, "old")
+    flush(qapp)
+    assert "old" not in w.overlay.plain_text()
+
+
+@pytest.mark.parametrize("device,fail_gpu,expected", [("cuda", False, 1.0), ("cpu", False, 2.0), ("cuda", True, None)])
+def test_partial_disabled_after_gpu_fallback(qapp, device, fail_gpu, expected):
+    """GPU 失敗改用 CPU 跑 turbo 時一段要好幾秒，邊講邊辨識會拖慢最終字幕，要關掉。"""
+    def factory(path, dev, compute, language):
+        if dev == "cuda" and fail_gpu:
+            raise RuntimeError("CUDA failed")
+        return _FakeTranscriber(language)
+
+    ctl, _ = _controller(device, factory)
+    ctl._load()
+    assert ctl.partial_interval == expected

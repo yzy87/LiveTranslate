@@ -41,6 +41,8 @@ class Controller(QObject):
         self.model_label = whisper_id.removeprefix("whisper-")
         self.transcriber = None
         self.server = None
+        # 邊講邊顯示英文的更新間隔（秒）；None = 關閉。實測辨識一段：GPU 0.2 秒、CPU 1 秒
+        self.partial_interval: float | None = None
         self._mode = config.translator_mode
         self._url = config.external_url
         self._model = config.external_model
@@ -71,6 +73,10 @@ class Controller(QObject):
                 self.ready.emit(False, f"載入辨識模型失敗：{e2}")
                 return
             note = f"；顯示卡無法使用（{str(e).splitlines()[0][:60]}），辨識已改用 CPU，速度較慢"
+            # CPU 跑 turbo 一段要好幾秒，邊講邊辨識會拖慢最終字幕，所以關掉
+            self.partial_interval = None
+        else:
+            self.partial_interval = 1.0 if self.device == "cuda" else 2.0
         # 載入期間使用者可能切換了「自動判斷語言」，以最新設定為準
         transcriber.language = None if self.config.auto_language else "en"
         self.transcriber = transcriber
@@ -139,7 +145,7 @@ class Controller(QObject):
             raise RuntimeError("內建翻譯引擎沒有啟動，請改用外部伺服器")
         return Translator(srv.base_url)
 
-    def create_pipeline(self, audio_device, on_line, on_status):
+    def create_pipeline(self, audio_device, on_line, on_status, on_partial=None):
         from ..audio.loopback import LoopbackSource
         from ..pipeline import Pipeline
         from ..segmenter import Segmenter, SileroVad
@@ -149,6 +155,7 @@ class Controller(QObject):
         return Pipeline(
             LoopbackSource(audio_device), Segmenter(SileroVad()), self.transcriber,
             self._make_translator(), on_line, on_status,
+            on_partial=on_partial, partial_interval=self.partial_interval,
         )
 
     def shutdown(self) -> None:

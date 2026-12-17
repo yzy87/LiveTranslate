@@ -1,4 +1,7 @@
-"""浮動字幕視窗：無邊框、永遠在最上層、半透明背景、可拖曳。顯示最近兩句的原文與翻譯。"""
+"""浮動字幕視窗：無邊框、永遠在最上層、半透明背景、可拖曳。
+
+顯示最近兩句的原文與翻譯；正在講的那句有辨識結果時，改成最新一句＋講到一半的英文（灰色斜體）。
+"""
 import html
 from collections import deque
 from typing import Callable
@@ -26,6 +29,8 @@ class SubtitleOverlay(QWidget):
         self.setCursor(Qt.CursorShape.SizeAllCursor)
         self._on_geometry_changed = on_geometry_changed
         self._lines: deque[SubtitleLine] = deque(maxlen=_MAX_LINES)
+        self._partial: tuple[int, str] | None = None  # (seq, 講到一半的英文)
+        self._last_seq = 0  # 已顯示的完整字幕中最大的 seq
         self._drag_offset: QPoint | None = None
         self._font_size = 28
         self._opacity = 0.75
@@ -44,17 +49,40 @@ class SubtitleOverlay(QWidget):
     # ---- 內容 ----
     def show_line(self, line: SubtitleLine) -> None:
         self._lines.append(line)
+        self._last_seq = max(self._last_seq, line.seq)
+        if self._partial is not None and self._partial[0] <= line.seq:
+            self._partial = None
+        self._render()
+
+    def show_partial(self, seq: int, text: str) -> None:
+        """text 為空字串表示清掉；完整字幕已出現的那句（seq 較舊）不再顯示。"""
+        if seq <= self._last_seq:
+            return
+        if text:
+            self._partial = (seq, text)
+        elif self._partial is not None and self._partial[0] <= seq:
+            self._partial = None
+        else:
+            return
         self._render()
 
     def clear(self) -> None:
         self._lines.clear()
+        self._partial = None
+        self._last_seq = 0
         self._render()
+
+    def _visible_lines(self) -> list[SubtitleLine]:
+        lines = list(self._lines)
+        return lines[-1:] if self._partial is not None else lines  # 高度大致不變
 
     def plain_text(self) -> str:
         parts = []
-        for ln in self._lines:
+        for ln in self._visible_lines():
             parts.append(ln.source)
             parts.append(ln.translation if ln.translation is not None else FAILED)
+        if self._partial is not None:
+            parts.append(self._partial[1] + "…")
         return "\n".join(parts)
 
     def set_style(self, font_size: int, opacity: float) -> None:
@@ -67,8 +95,9 @@ class SubtitleOverlay(QWidget):
         en = max(10, round(self._font_size / 1.2))  # 中文是英文的 1.2 倍
         zh = self._font_size
         blocks = []
-        for i, ln in enumerate(self._lines):
-            latest = i == len(self._lines) - 1  # 舊句調暗，眼睛先看到最新一句
+        lines = self._visible_lines()
+        for i, ln in enumerate(lines):
+            latest = i == len(lines) - 1  # 舊句調暗，眼睛先看到最新一句
             src = html.escape(ln.source)
             if ln.translation is None:
                 tr = f'<span style="color:{"#9a9a9a" if latest else "#6e6e6e"}">{html.escape(FAILED)}</span>'
@@ -77,6 +106,11 @@ class SubtitleOverlay(QWidget):
             blocks.append(
                 f'<div style="font-size:{en}px; color:{"#f2f2f2" if latest else "#9a9a9a"}">{src}</div>'
                 f'<div style="font-size:{zh}px; font-weight:600; margin-bottom:6px">{tr}</div>'
+            )
+        if self._partial is not None:
+            blocks.append(
+                f'<div style="font-size:{en}px; color:#c8c8c8; font-style:italic">'
+                f'{html.escape(self._partial[1])}…</div>'
             )
         if not blocks:
             blocks.append(f'<div style="font-size:{en}px; color:#bbbbbb">字幕會顯示在這裡，可拖曳移動</div>')

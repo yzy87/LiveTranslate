@@ -66,6 +66,12 @@ class SubtitleOverlay(QWidget):
             return
         self._render()
 
+    def clear_partial(self) -> None:
+        """停止或出錯：不會再有完整字幕來取代講到一半的英文，直接清掉。"""
+        if self._partial is not None:
+            self._partial = None
+            self._render()
+
     def clear(self) -> None:
         self._lines.clear()
         self._partial = None

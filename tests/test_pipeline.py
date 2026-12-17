@@ -248,3 +248,23 @@ def test_partial_does_not_count_as_skipped():
 def test_partial_cleared_when_final_is_empty():
     _, events = run_partial(SlowSource(numbered_chunks(8)), final_none=True)
     assert events[-1] == ("partial", 1, "")
+
+
+class DiscardingSegmenter(GrowingSegmenter):
+    """講了一陣子之後切句器自己把這段丟掉（說話部分太短），沒有送出最終段。"""
+
+    def feed(self, chunk):
+        self.n += 1
+        return []
+
+
+def test_partial_cleared_when_segmenter_discards_sentence():
+    events = []
+    p = Pipeline(
+        SlowSource(numbered_chunks(8)), DiscardingSegmenter(final_at=5), LenTranscriber(), FakeTranslator(),
+        on_line=lambda ln: events.append(("line", ln.seq)), on_status=lambda s: None,
+        on_partial=lambda seq, text: events.append(("partial", seq, text)), partial_interval=1.0,
+    )
+    p.start()
+    assert p.wait(5.0)
+    assert ("partial", 1, "p1.0") in events and events[-1] == ("partial", 1, "")

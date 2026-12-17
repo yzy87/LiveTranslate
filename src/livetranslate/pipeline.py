@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from .audio.source import AudioSource, AudioSourceError
@@ -61,6 +61,13 @@ class _DropOldestQueue:
             return not self._items
 
 
+@dataclass(frozen=True)
+class _Clear:
+    """放在講到一半的位置：請 asr 送出 on_partial(seq, "") 清掉畫面上的英文。"""
+
+    seq: int
+
+
 class Pipeline:
     def __init__(
         self,
@@ -85,6 +92,7 @@ class Pipeline:
         self._partial = None  # 只留最新一個講到一半的 Segment
         self._partial_lock = threading.Lock()
         self._offered = (0, 0.0)  # capture：上次送出的 (seq, 秒數)
+        self._queued_seq = 0  # capture：已放進整句佇列的最大 seq
         self._final_seq = 0  # asr：已經當整句處理的最大 seq
         self._a = _DropOldestQueue(max_pending)
         self._b = _DropOldestQueue(max_pending)
@@ -191,6 +199,7 @@ class Pipeline:
                         return
                     continue
                 for seg in self.segmenter.feed(chunk):
+                    self._queued_seq = max(self._queued_seq, seg.seq)
                     if self._a.put(seg):
                         self._add_skipped()
                 if self.partial_interval is not None:
@@ -200,18 +209,26 @@ class Pipeline:
 
     def _offer_partial(self) -> None:
         p = self.segmenter.partial()
+        seq, last = self._offered
+        if seq > self._queued_seq and (p is None or p.seq != seq):
+            # 顯示過講到一半的英文，但切句器把這句丟掉了（說話部分太短），不會有完整字幕來取代
+            self._offered = (0, 0.0)
+            self._put_partial(_Clear(seq))
+            seq = 0
         if p is None:
             return
         dur = p.end - p.start
-        seq, last = self._offered
         if p.seq != seq:
             if dur < _PARTIAL_MIN - 1e-6:
                 return
         elif dur - last < self.partial_interval - 1e-6:
             return
         self._offered = (p.seq, dur)
+        self._put_partial(p)
+
+    def _put_partial(self, item) -> None:
         with self._partial_lock:
-            self._partial = p  # 還沒處理的舊的直接蓋掉，不算略過
+            self._partial = item  # 還沒處理的舊的直接蓋掉，不算略過
         self._a.wake()
 
     def _take_partial(self):
@@ -235,7 +252,9 @@ class Pipeline:
                 seg = self._a.get(0 if has_partial else _POLL)  # 整句永遠優先
                 if seg is None:
                     p = self._take_partial()
-                    if p is not None:
+                    if isinstance(p, _Clear):
+                        self._send_partial(p.seq, "")
+                    elif p is not None:
                         self._transcribe_partial(p)
                     elif self._capture_done.is_set() and self._a.empty():
                         return

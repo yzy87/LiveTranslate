@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText("停止中…")
             p.stop()
             self._gen += 1  # 之後才送到的舊狀態一律忽略
+            self.overlay.clear_partial()
             self.status_label.setText("已停止")
         self._set_running(False)
 
@@ -239,6 +240,7 @@ class MainWindow(QMainWindow):
             text = "停止中…"
         elif st.state == "error":
             text = f"錯誤：{st.message}"
+            self.overlay.clear_partial()
             self.pipeline = None
             self._set_running(False)
         else:

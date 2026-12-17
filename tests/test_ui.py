@@ -435,3 +435,19 @@ def test_partial_disabled_after_gpu_fallback(qapp, device, fail_gpu, expected):
     ctl, _ = _controller(device, factory)
     ctl._load()
     assert ctl.partial_interval == expected
+
+
+@pytest.mark.parametrize("how", ["stop", "error"])
+def test_partial_cleared_on_stop_or_error(qapp, window, how):
+    """停止或出錯後不會再有完整字幕來取代，講到一半的英文要清掉，不然看起來像還在辨識。"""
+    w, ctl = window
+    w.start_button.click()
+    p = ctl.pipelines[0][1]
+    p.on_partial(1, "hi")
+    flush(qapp)
+    if how == "stop":
+        w.stop_button.click()
+    else:
+        p.on_status(PipelineStatus("error", message="找不到播放裝置"))
+    flush(qapp)
+    assert "hi…" not in w.overlay.plain_text()

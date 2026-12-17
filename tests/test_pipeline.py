@@ -154,3 +154,97 @@ def test_source_error_during_stop_is_not_reported_as_error():
     p.stop()
     time.sleep(0.3)
     assert p.status.state == "idle"
+
+
+# ---- 邊講邊顯示英文 ----
+import numpy as np  # noqa: E402
+
+from livetranslate.types import Segment, Transcript  # noqa: E402
+
+
+class GrowingSegmenter:
+    """每餵一塊，目前這句就長 0.5 秒；餵到第 final_at 塊時送出 seq 1 的最終段。"""
+
+    def __init__(self, final_at: int):
+        self.final_at, self.n = final_at, 0
+
+    def feed(self, chunk):
+        self.n += 1
+        if self.n == self.final_at:
+            return [Segment(np.ones(16000, np.float32), 0.0, 1.0, time.monotonic(), seq=1)]
+        return []
+
+    def partial(self):
+        if self.n >= self.final_at:
+            return None
+        return Segment(np.full(self.n * 8000, 0.5, np.float32), 0.0, self.n * 0.5, time.monotonic(), seq=1)
+
+    def flush(self):
+        return []
+
+
+class LenTranscriber:
+    """講到一半的音訊回傳「p<秒數>」，最終段回傳 final（final_none=True 時回傳 None）。"""
+
+    language = "en"
+
+    def __init__(self, final_none=False):
+        self.final_none = final_none
+
+    def transcribe(self, seg):
+        if seg.audio[0] == 1.0:
+            if self.final_none:
+                return None
+            return Transcript("final", "en", seg.start, seg.end, seg.ended_at, seq=seg.seq)
+        return Transcript(f"p{len(seg.audio) / 16000:.1f}", "en", seg.start, seg.end, seg.ended_at, seq=seg.seq)
+
+
+class SlowSource(ListSource):
+    """每塊之間停 50 ms，讓 asr 有空處理講到一半的音訊。"""
+
+    def read(self, timeout):
+        time.sleep(0.05)
+        return super().read(timeout)
+
+
+def run_partial(source, interval=1.0, final_at=7, final_none=False):
+    events = []
+    p = Pipeline(
+        source, GrowingSegmenter(final_at), LenTranscriber(final_none), FakeTranslator(),
+        on_line=lambda ln: events.append(("line", ln.seq, ln.source)),
+        on_status=lambda s: None,
+        on_partial=lambda seq, text: events.append(("partial", seq, text)),
+        partial_interval=interval,
+    )
+    p.start()
+    assert p.wait(5.0)
+    return p, events
+
+
+def test_partial_emitted_before_final_line():
+    _, events = run_partial(SlowSource(numbered_chunks(8)))
+    partials = [e for e in events if e[0] == "partial"]
+    assert partials and all(e[1] == 1 for e in partials)
+    line_at = events.index(("line", 1, "final"))
+    assert all(events.index(e) < line_at for e in partials)
+
+
+def test_no_partial_when_disabled():
+    _, events = run_partial(SlowSource(numbered_chunks(8)), interval=None)
+    assert [e for e in events if e[0] == "partial"] == []
+    assert ("line", 1, "final") in events
+
+
+def test_partial_interval_in_audio_time():
+    _, events = run_partial(SlowSource(numbered_chunks(8)))
+    assert [e[2] for e in events if e[0] == "partial"] == ["p1.0", "p2.0", "p3.0"]
+
+
+def test_partial_does_not_count_as_skipped():
+    p, _ = run_partial(ListSource(numbered_chunks(8)))
+    assert p.status.skipped == 0
+
+
+def test_partial_cleared_when_final_is_empty():
+    _, events = run_partial(SlowSource(numbered_chunks(8)), final_none=True)
+    assert events[-1] == ("partial", 1, "")

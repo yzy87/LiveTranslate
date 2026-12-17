@@ -5,6 +5,9 @@ asr    ：A → transcriber → 佇列 B
 mt     ：B → translator → 繁體化 → on_line
 
 佇列滿時丟掉最舊的一句（skipped += 1），讓字幕永遠跟著最新的內容，延遲不會越積越多。
+
+邊講邊顯示（partial_interval 不是 None 時）：capture 依音訊長度定期取「這句到目前為止」的音訊，
+放進只留最新一個的位置；asr 只在整句佇列空了的時候辨識它，透過 on_partial(seq, text) 送出。
 """
 import logging
 import threading
@@ -21,6 +24,7 @@ from .types import PipelineStatus, SubtitleLine
 log = logging.getLogger(__name__)
 
 _POLL = 0.1
+_PARTIAL_MIN = 1.0  # 一句至少講滿 1 秒才顯示講到一半的英文
 _LATENCY_WINDOW = 20
 
 
@@ -47,6 +51,11 @@ class _DropOldestQueue:
                 self._cv.wait(timeout)
             return self._items.popleft() if self._items else None
 
+    def wake(self) -> None:
+        """叫醒正在 get() 等待的執行緒（有講到一半的音訊要處理）。"""
+        with self._cv:
+            self._cv.notify_all()
+
     def empty(self) -> bool:
         with self._cv:
             return not self._items
@@ -62,6 +71,8 @@ class Pipeline:
         on_line: Callable[[SubtitleLine], None],
         on_status: Callable[[PipelineStatus], None],
         max_pending: int = 3,
+        on_partial: Callable[[int, str], None] | None = None,
+        partial_interval: float | None = None,
     ) -> None:
         self.source = source
         self.segmenter = segmenter
@@ -69,6 +80,12 @@ class Pipeline:
         self.translator = translator
         self.on_line = on_line
         self.on_status = on_status
+        self.on_partial = on_partial
+        self.partial_interval = partial_interval
+        self._partial = None  # 只留最新一個講到一半的 Segment
+        self._partial_lock = threading.Lock()
+        self._offered = (0, 0.0)  # capture：上次送出的 (seq, 秒數)
+        self._final_seq = 0  # asr：已經當整句處理的最大 seq
         self._a = _DropOldestQueue(max_pending)
         self._b = _DropOldestQueue(max_pending)
         self._lock = threading.Lock()
@@ -176,23 +193,71 @@ class Pipeline:
                 for seg in self.segmenter.feed(chunk):
                     if self._a.put(seg):
                         self._add_skipped()
+                if self.partial_interval is not None:
+                    self._offer_partial()
         finally:
             self._capture_done.set()
+
+    def _offer_partial(self) -> None:
+        p = self.segmenter.partial()
+        if p is None:
+            return
+        dur = p.end - p.start
+        seq, last = self._offered
+        if p.seq != seq:
+            if dur < _PARTIAL_MIN - 1e-6:
+                return
+        elif dur - last < self.partial_interval - 1e-6:
+            return
+        self._offered = (p.seq, dur)
+        with self._partial_lock:
+            self._partial = p  # 還沒處理的舊的直接蓋掉，不算略過
+        self._a.wake()
+
+    def _take_partial(self):
+        with self._partial_lock:
+            p, self._partial = self._partial, None
+        return p
+
+    def _send_partial(self, seq: int, text: str) -> None:
+        if self.on_partial is None or self._stop.is_set():
+            return
+        try:
+            self.on_partial(seq, text)
+        except Exception:
+            log.exception("on_partial 回呼失敗")
 
     def _asr(self) -> None:
         try:
             while not self._stop.is_set():
-                seg = self._a.get(_POLL)
+                with self._partial_lock:
+                    has_partial = self._partial is not None
+                seg = self._a.get(0 if has_partial else _POLL)  # 整句永遠優先
                 if seg is None:
-                    if self._capture_done.is_set() and self._a.empty():
+                    p = self._take_partial()
+                    if p is not None:
+                        self._transcribe_partial(p)
+                    elif self._capture_done.is_set() and self._a.empty():
                         return
                     continue
+                self._final_seq = max(self._final_seq, seg.seq)
                 tr = self.transcriber.transcribe(seg)
-                if tr is not None and not self._stop.is_set():
+                if tr is None:
+                    if self.partial_interval is not None:
+                        self._send_partial(seg.seq, "")  # 整句被過濾掉：清掉畫面上講到一半的英文
+                elif not self._stop.is_set():
                     if self._b.put(tr):
                         self._add_skipped()
         finally:
             self._asr_done.set()
+
+    def _transcribe_partial(self, p) -> None:
+        if p.seq <= self._final_seq:  # 這句已經當整句送出
+            return
+        tr = self.transcriber.transcribe(p)
+        if tr is None or not tr.text:
+            return
+        self._send_partial(p.seq, to_traditional(tr.text) if tr.language == "zh" else tr.text)
 
     def _mt(self) -> None:
         while not self._stop.is_set():
@@ -223,7 +288,7 @@ class Pipeline:
         if self._stop.is_set():
             return
         latency = max(0.0, time.monotonic() - tr.ended_at)
-        line = SubtitleLine(source, translation, tr.language, tr.start, tr.end, latency)
+        line = SubtitleLine(source, translation, tr.language, tr.start, tr.end, latency, seq=tr.seq)
         with self._lock:
             lat = (self._status.latencies + [latency])[-_LATENCY_WINDOW:]
         self._update(latencies=lat)

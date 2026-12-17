@@ -128,11 +128,15 @@ class SubtitleOverlay(QWidget):
         m = self.layout().contentsMargins() if self.layout() else None
         if m is None:
             return
+        # 改文字後版面要等下一輪事件才重算。不先重算的話，最小高度還是舊內容的，內容變短時
+        # 高度被夾住、位置卻照新高度往下移，字幕會一路往下跑（使用者回報跑到另一個螢幕）。
+        # 重算時 Qt 可能自己把視窗往下撐高，所以下緣要在重算之前記下來。
+        g = self.geometry()
+        self.layout().activate()
         inner = self.width() - m.left() - m.right()
         need = self._label.heightForWidth(inner) + m.top() + m.bottom()
         need = max(need, 80)
-        if need != self.height():
-            g = self.geometry()
+        if self.geometry() != QRect(g.x(), g.bottom() - need + 1, g.width(), need):
             self.setGeometry(g.x(), g.bottom() - need + 1, g.width(), need)
 
     def resizeEvent(self, event) -> None:

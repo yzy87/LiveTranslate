@@ -451,3 +451,25 @@ def test_partial_cleared_on_stop_or_error(qapp, window, how):
         p.on_status(PipelineStatus("error", message="找不到播放裝置"))
     flush(qapp)
     assert "hi…" not in w.overlay.plain_text()
+
+
+def test_overlay_bottom_stays_fixed_when_content_shrinks(qapp):
+    """使用者回報字幕一直往下跑、跑到另一個螢幕：內容變短時位置往下移、高度卻沒縮。"""
+    from livetranslate.ui.overlay import SubtitleOverlay
+
+    ov = SubtitleOverlay()
+    ov.set_style(24, 0.75)
+    ov.setGeometry(528, -300, 1000, 140)
+    ov.show()
+    flush(qapp)
+    long = "because driver behavior cannot be predicted with one hundred percent certainty and so on " * 2
+    bottoms = []
+    for i in range(1, 5):
+        ov.show_line(sline(2 * i))
+        flush(qapp)
+        bottoms.append(ov.geometry().bottom())
+        ov.show_partial(2 * i + 1, long if i % 2 else "hello")
+        flush(qapp)
+        bottoms.append(ov.geometry().bottom())
+    ov.close()
+    assert len(set(bottoms)) == 1, bottoms

@@ -78,7 +78,7 @@ def _translate_all(tr: Translator, texts: list[str]) -> tuple[list[str], list[fl
     return outs, times, fails
 
 
-def _latency_run(items, transcriber, url: str) -> tuple[list[float], int, int]:
+def _latency_run(items, transcriber, url: str, partial_interval: float | None = None) -> tuple[list[float], int, int]:
     gap = np.zeros(16000, np.float32)
     parts = []
     for it in items:
@@ -93,6 +93,7 @@ def _latency_run(items, transcriber, url: str) -> tuple[list[float], int, int]:
         pipe = Pipeline(
             WavFileSource(wav, realtime=True), Segmenter(SileroVad()), transcriber,
             Translator(url), lines.append, lambda s: None, max_pending=3,
+            on_partial=lambda seq, text: None, partial_interval=partial_interval,
         )
         pipe.start()
         pipe.wait(len(items) * 30 + 60)
@@ -114,6 +115,7 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--human-check", type=int, default=0, help="另外輸出 N 句人工檢查表")
     p.add_argument("--skip-asr", action="store_true", help="只評翻譯（沿用同裝置先前的辨識結果）")
+    p.add_argument("--partial", action="store_true", help="延遲測試時開啟邊講邊顯示英文（間隔與產品相同）")
     args = p.parse_args(argv)
 
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -159,7 +161,8 @@ def main(argv=None) -> int:
         refs = [it.zh_ref for it in items]
         chrf_e2e, chrf_mt = corpus_chrf(e2e, refs), corpus_chrf(mt_only, refs)
         print(f"chrF 端到端 {chrf_e2e:.1f}，只看翻譯 {chrf_mt:.1f}", flush=True)
-        lat, n_lines, skipped = _latency_run(items[: args.latency_n], transcriber, url)
+        partial = (1.0 if args.device == "cuda" else 2.0) if args.partial else None
+        lat, n_lines, skipped = _latency_run(items[: args.latency_n], transcriber, url, partial)
     finally:
         if server:
             server.stop()

@@ -21,8 +21,7 @@
 
 ## 下載與執行
 
-1. 到 GitHub Releases 下載 `LiveTranslate-cpu-v1.0.0.zip`（165 MB）或 `LiveTranslate-gpu-v1.0.0.zip`（1.3 GB）。
-   <!-- TODO(發佈後)：填入 Releases 網址 -->
+1. 到 [GitHub Releases](https://github.com/yzy87/LiveTranslate/releases) 下載 `LiveTranslate-cpu-v1.0.0.zip`（165 MB）或 `LiveTranslate-gpu-v1.0.0.zip`（1.3 GB）。
 2. 解壓縮到任意資料夾（路徑可以有中文）。
 3. 執行 `LiveTranslate.exe`。
 4. 第一次會跳出「下載模型」視窗。開發機實測 CPU 版約 76 秒下載完（1.6 GB，依網速而定）。下載中斷可按「重試」，已下載的部分會接著下載。

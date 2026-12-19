@@ -95,8 +95,11 @@
 
 ### 人工檢查（20 句）
 
-由作者本人逐句判斷 GPU 版譯文意思是否正確：[eval/results/human_check.csv](eval/results/human_check.csv)。
-<!-- TODO(12/19)：作者填完 human_check.csv 後，填入「20 句中 N 句正確（N%）」與常見錯誤 -->
+由作者本人逐句判斷 GPU 版譯文意思是否正確（[eval/results/human_check.csv](eval/results/human_check.csv)）：**20 句中 15 句正確（75%）**。
+
+5 句錯誤分為兩類：
+- **語音辨識誤聽專有名詞或近音詞（3 句）**：`Vichy` → `V.C.`（第 7 句）、`SANParks` → `Sand Parks`／「沙公園」（第 12 句）、`Mountain Gorilla tracking` → `mountain guerrilla trafficking`／「山地盜賊活動據點」（第 15 句）。
+- **專有名詞／術語誤譯（2 句）**：`Original Score` →「原創樂隊」（第 1 句）、`Dunlap broadsides` →「杜蘭普廣播單張」（第 19 句）。
 
 ### 可查驗範例
 
